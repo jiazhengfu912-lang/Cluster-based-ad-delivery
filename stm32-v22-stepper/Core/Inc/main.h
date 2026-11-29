@@ -59,6 +59,8 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define STEPPER_DIR_Pin GPIO_PIN_0
 #define STEPPER_DIR_GPIO_Port GPIOB
+#define STEPPER2_DIR_Pin GPIO_PIN_1
+#define STEPPER2_DIR_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 

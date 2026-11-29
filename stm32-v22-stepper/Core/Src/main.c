@@ -19,11 +19,13 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "tim.h"
+#include "usart.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "stepper.h"
+#include "uart_bench.h"
 
 /* USER CODE END Includes */
 
@@ -34,10 +36,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* Match this value to the 2-DM556H pulse/rev switches. */
-#define STEPPER_PULSES_PER_REV 1600U
-#define DRIVER_STARTUP_DELAY_MS 1000U
-
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -92,10 +90,11 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_TIM2_Init();
+  MX_TIM3_Init();
+  MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-  Stepper_HoldStepLow();
-  HAL_Delay(DRIVER_STARTUP_DELAY_MS);
-  if (Stepper_Move(STEPPER_PULSES_PER_REV, GPIO_PIN_RESET) != HAL_OK)
+  Stepper_Stop();
+  if (UartBench_Init() != HAL_OK)
   {
     Error_Handler();
   }
@@ -109,7 +108,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    __WFI();
+    UartBench_Poll();
   }
   /* USER CODE END 3 */
 }

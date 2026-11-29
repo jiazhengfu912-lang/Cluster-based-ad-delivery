@@ -16,7 +16,7 @@
 - [`ant11-p2/p2_bench.py`](ant11-p2/p2_bench.py) · 单台 P2 台架程序
 - [`ant11-p2/tests/`](ant11-p2/tests/) · 本地软件测试
 - [`ant11-p2/README.md`](ant11-p2/README.md) · 串口、运行方法和验证步骤
-- [`stm32-v22-stepper/`](stm32-v22-stepper/README.md) · 32 KB STM32 单轴固件、CubeMX 配置、烧录文件和实测接线
+- [`stm32-v22-stepper/`](stm32-v22-stepper/README.md) · 32 KB STM32 双轴 UART 台架固件、CubeMX 配置、烧录文件和接线说明
 
 在 Linux 上查看帮助和运行单元测试：
 
