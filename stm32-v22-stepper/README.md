@@ -4,9 +4,9 @@ J-Link 通过 SWD 读到低密度设备 ID `0x412`、Flash 容量 32 KB，且可
 
 ## UART 联调版
 
-烧录 [V22_UART_Bench_32K.hex](V22_UART_Bench_32K.hex) 后，上电或复位保持两轴静止。LPA3588J 通过 `USART1` 指定单轴或两轴发送 1～1600 个脉冲。上位机可查询状态、发送软件急停和清故障，运动中失联会停发并锁存。接线和报文见 [UART 台架协议](UART_BENCH.md)。原点和限位接口待接入，试转时先脱开门板传动。
+烧录 [V22_UART_Bench_32K.hex](V22_UART_Bench_32K.hex) 后，上电或复位保持两轴静止。LPA3588J 通过 `USART1` 指定单轴或两轴发送 1～1600 个脉冲，STEP 频率可设为 200～1000 Hz，默认 200 Hz。上位机可查询状态、发送软件急停和清故障，运动中失联会停发并锁存。接线和报文见 [UART 台架协议](UART_BENCH.md)。原点和限位接口待接入，试转时先脱开门板传动。
 
-用 CubeMX 打开 [V22_Stepper_HAL_32K.ioc](V22_Stepper_HAL_32K.ioc) 查看配置。用 CubeIDE 的 **File → Import → Existing Projects into Workspace** 导入本目录，现场烧录使用 `Release` 构建的 HEX。应用入口在 [main.c](Core/Src/main.c)，串口协议和脉冲控制分别在 [uart_bench.c](Core/Src/uart_bench.c) 与 [stepper.c](Core/Src/stepper.c)。当前 Release 镜像为 8892 字节，占用原程序所在的 9 页。
+用 CubeMX 打开 [V22_Stepper_HAL_32K.ioc](V22_Stepper_HAL_32K.ioc) 查看配置。用 CubeIDE 的 **File → Import → Existing Projects into Workspace** 导入本目录，现场烧录使用 `Release` 构建的 HEX。应用入口在 [main.c](Core/Src/main.c)，串口协议和脉冲控制分别在 [uart_bench.c](Core/Src/uart_bench.c) 与 [stepper.c](Core/Src/stepper.c)。当前 Release 镜像为 8984 字节，占用原程序所在的 9 页。
 
 J-Link 的 `SWDIO`、`SWCLK`、`GND` 和 `VTref` 分别接目标板 `PA13`、`PA14`、`GND` 和 `3V3`，目标板单独供电。
 
@@ -25,7 +25,7 @@ J-Link 的 `SWDIO`、`SWCLK`、`GND` 和 `VTref` 分别接目标板 `PA13`、`PA
 
 ## 验证
 
-UART Release 版经 J-Link 烧录，固件回读一致，应用区之外的页与烧录前备份一致。启动后读回 USART1 接收配置，以及两路 STEP 均为低电平、两个定时器均停止。模型测试覆盖查询、单轴和双轴限步、重复和坏帧、软件急停、清故障、UART 错误和失联停机。
+UART 调速版经 J-Link 烧录，固件回读一致，应用区之外的页与烧录前备份一致。启动时两路 STEP 均为低电平、两个定时器均停止。模型测试覆盖频率边界、旧报文的 200 Hz 兼容行为、单双轴限步、重复和坏帧、软件急停、清故障、UART 错误和失联停机。
 
 单轴基线 `5c421d5` 已经由 J-Link 烧录和回读校验，并实测复位后电机轴一圈自动停止。双轴版已通过 CubeIDE 构建和固件寄存器模型测试，两次复位均验证两路各发 1600 个脉冲后停止，任一定时器超时两路均停止。
 

@@ -19,6 +19,7 @@ enum {
     OPEN = 3,
     E_STOP = 4,
     CLEAR_FAULT = 5,
+    BENCH_SPEED_FLAGS = 0xC0, // High flag byte: bit 15 bench, bit 14 adjustable speed.
 };
 
 typedef enum {
@@ -99,7 +100,7 @@ static void Reply(const Request *request, Phase phase, Code code)
     payload[1] = code;
     payload[2] = fault != OK ? 5 : (active.seq != 0 ? 4 : 2);
     payload[3] = software_stop ? (1 << 5) : 0;
-    payload[4] = 0x80; // Bit 15 identifies the bench profile.
+    payload[4] = BENCH_SPEED_FLAGS;
     payload[5] = fault;
     Write32(payload + 6, active.seq);
     Write32(payload + 10, last_motion_seq);
@@ -146,9 +147,16 @@ static Code CheckRequest(const Request *request, uint8_t size, const uint8_t *pa
         if (request->axis == 0 || request->axis > STEPPER_AXES_BOTH) {
             return UNSUPPORTED_AXIS;
         }
-        if (size != 3 || Read16(payload) == 0 || Read16(payload) > STEPPER_MAX_PULSES ||
+        if ((size != 3 && size != 5) || Read16(payload) == 0 ||
+            Read16(payload) > STEPPER_MAX_PULSES ||
             payload[2] > STEPPER_AXES_BOTH) {
             return BAD_REQUEST;
+        }
+        if (size == 5) {
+            uint16_t speed_hz = Read16(payload + 3);
+            if (speed_hz < STEPPER_DEFAULT_HZ || speed_hz > STEPPER_MAX_HZ) {
+                return BAD_REQUEST;
+            }
         }
         return OK;
     }
@@ -241,7 +249,8 @@ static void HandleRequest(const Request *request, uint8_t size, const uint8_t *p
         return;
     }
 
-    if (Stepper_Start(request->axis, Read16(payload), payload[2]) == HAL_OK) {
+    uint16_t speed_hz = size == 5 ? Read16(payload + 3) : STEPPER_DEFAULT_HZ;
+    if (Stepper_Start(request->axis, Read16(payload), payload[2], speed_hz) == HAL_OK) {
         active = *request;
         Reply(request, ACK, OK);
     } else {

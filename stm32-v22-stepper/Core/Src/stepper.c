@@ -6,10 +6,13 @@
 enum {
     DIR_SETUP_TICKS = 3,
     STEP_TIMEOUT_MS = 20,
+    TIMER_HZ = 1000000,
+    PULSE_HIGH_TICKS = 100,
 };
 
 static uint8_t active_axes;
 static uint16_t remaining;
+static uint16_t period_ticks;
 static uint32_t round_started;
 static bool first_round_started;
 
@@ -31,6 +34,8 @@ static HAL_StatusTypeDef StartPulseTimer(TIM_HandleTypeDef *timer)
     // rollover, so each software start emits one full pulse.
     SET_BIT(timer->Instance->CR1, TIM_CR1_OPM);
     __HAL_TIM_SET_COUNTER(timer, 0);
+    __HAL_TIM_SET_AUTORELOAD(timer, period_ticks - 1u);
+    __HAL_TIM_SET_COMPARE(timer, TIM_CHANNEL_1, period_ticks - PULSE_HIGH_TICKS);
 
     // Transfer the compare value before exposing the timer output.
     HAL_StatusTypeDef status = HAL_TIM_GenerateEvent(timer, TIM_EVENTSOURCE_UPDATE);
@@ -49,15 +54,18 @@ void Stepper_Stop(void)
     active_axes = 0;
 }
 
-HAL_StatusTypeDef Stepper_Start(uint8_t axes, uint16_t pulses, uint8_t direction_mask)
+HAL_StatusTypeDef Stepper_Start(uint8_t axes, uint16_t pulses, uint8_t direction_mask,
+                               uint16_t speed_hz)
 {
     if (active_axes != 0) {
         return HAL_BUSY;
     }
     if (axes == 0 || axes > STEPPER_AXES_BOTH || pulses == 0 ||
-        pulses > STEPPER_MAX_PULSES || direction_mask > STEPPER_AXES_BOTH) {
+        pulses > STEPPER_MAX_PULSES || direction_mask > STEPPER_AXES_BOTH ||
+        speed_hz < STEPPER_DEFAULT_HZ || speed_hz > STEPPER_MAX_HZ) {
         return HAL_ERROR;
     }
+    period_ticks = (uint16_t)((TIMER_HZ + speed_hz - 1u) / speed_hz);
     HAL_GPIO_WritePin(STEPPER_DIR_GPIO_Port, STEPPER_DIR_Pin,
                       (direction_mask & STEPPER_AXIS_1) ? GPIO_PIN_SET : GPIO_PIN_RESET);
     HAL_GPIO_WritePin(STEPPER2_DIR_GPIO_Port, STEPPER2_DIR_Pin,

@@ -8,9 +8,12 @@ enum {
     STEPPER_AXIS_2 = 2,
     STEPPER_AXES_BOTH = 3,
     STEPPER_MAX_PULSES = 1600,
+    STEPPER_DEFAULT_HZ = 200,
+    STEPPER_MAX_HZ = 1000,
 };
 
-HAL_StatusTypeDef Stepper_Start(uint8_t axes, uint16_t pulses, uint8_t direction_mask);
+HAL_StatusTypeDef Stepper_Start(uint8_t axes, uint16_t pulses, uint8_t direction_mask,
+                               uint16_t speed_hz);
 HAL_StatusTypeDef Stepper_Poll(void);
 void Stepper_Stop(void);
 
