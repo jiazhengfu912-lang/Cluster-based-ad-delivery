@@ -11,15 +11,18 @@ enum {
     FRAME_OVERHEAD = HEADER_SIZE + 2,
     MAX_PAYLOAD = 24,
     REPLY_PAYLOAD = 19,
+    REPLY_SIZE = FRAME_OVERHEAD + REPLY_PAYLOAD,
     FRAME_TIMEOUT_MS = 20,
     HEARTBEAT_TIMEOUT_MS = 500,
     RX_QUEUE_SIZE = 128,
+    TX_QUEUE_SIZE = 8,
+    TX_TIMEOUT_MS = 10,
     GET_STATUS = 1,
     HOME = 2,
     OPEN = 3,
     E_STOP = 4,
     CLEAR_FAULT = 5,
-    BENCH_SPEED_FLAGS = 0xC0, // High flag byte: bit 15 bench, bit 14 adjustable speed.
+    BENCH_FLAGS = 0xE0, // High flag byte: bit 15 bench, bit 14 speed, bit 13 long OPEN.
 };
 
 typedef enum {
@@ -44,6 +47,12 @@ static volatile uint8_t rx_queue[RX_QUEUE_SIZE];
 static volatile uint8_t rx_head;
 static volatile uint8_t rx_tail;
 static volatile bool uart_error;
+static uint8_t tx_queue[TX_QUEUE_SIZE][REPLY_SIZE];
+static uint8_t tx_head;
+static uint8_t tx_tail;
+static bool tx_active;
+static volatile bool tx_complete;
+static uint32_t tx_started;
 
 static uint8_t frame[FRAME_OVERHEAD + MAX_PAYLOAD];
 static uint8_t frame_used;
@@ -89,9 +98,18 @@ static uint16_t Crc16(const uint8_t *data, uint8_t size)
 
 static void Reply(const Request *request, Phase phase, Code code)
 {
-    uint8_t bytes[FRAME_OVERHEAD + REPLY_PAYLOAD] = {
-        0xaa, 0x55, VERSION, REPLY_TYPE, request->op, request->axis,
-    };
+    uint8_t next = (tx_head + 1u) % TX_QUEUE_SIZE;
+    if (next == tx_tail) {
+        uart_error = true;
+        return;
+    }
+    uint8_t *bytes = tx_queue[tx_head];
+    bytes[0] = 0xaa;
+    bytes[1] = 0x55;
+    bytes[2] = VERSION;
+    bytes[3] = REPLY_TYPE;
+    bytes[4] = request->op;
+    bytes[5] = request->axis;
     Write32(bytes + 6, request->sid);
     Write32(bytes + 10, request->seq);
     bytes[14] = REPLY_PAYLOAD;
@@ -100,17 +118,39 @@ static void Reply(const Request *request, Phase phase, Code code)
     payload[1] = code;
     payload[2] = fault != OK ? 5 : (active.seq != 0 ? 4 : 2);
     payload[3] = software_stop ? (1 << 5) : 0;
-    payload[4] = BENCH_SPEED_FLAGS;
+    payload[4] = BENCH_FLAGS;
     payload[5] = fault;
     Write32(payload + 6, active.seq);
     Write32(payload + 10, last_motion_seq);
     payload[14] = last_motion_phase;
+    Write32(payload + 15, 0);
 
     uint16_t crc = Crc16(bytes + 2, HEADER_SIZE + REPLY_PAYLOAD - 2);
-    bytes[sizeof(bytes) - 2] = (uint8_t)crc;
-    bytes[sizeof(bytes) - 1] = (uint8_t)(crc >> 8);
-    if (HAL_UART_Transmit(&huart1, bytes, sizeof(bytes), 10) != HAL_OK) {
-        uart_error = true;
+    bytes[REPLY_SIZE - 2] = (uint8_t)crc;
+    bytes[REPLY_SIZE - 1] = (uint8_t)(crc >> 8);
+    tx_head = next;
+}
+
+static void ServiceTx(void)
+{
+    if (tx_active) {
+        if (!tx_complete) {
+            if (HAL_GetTick() - tx_started >= TX_TIMEOUT_MS) {
+                uart_error = true;
+            }
+            return;
+        }
+        // HAL owns this frame until the transmission-complete interrupt.
+        tx_tail = (tx_tail + 1u) % TX_QUEUE_SIZE;
+        tx_active = false;
+    }
+    if (tx_tail != tx_head) {
+        tx_complete = false;
+        tx_started = HAL_GetTick();
+        tx_active = HAL_UART_Transmit_IT(&huart1, tx_queue[tx_tail], REPLY_SIZE) == HAL_OK;
+        if (!tx_active) {
+            uart_error = true;
+        }
     }
 }
 
@@ -298,13 +338,19 @@ HAL_StatusTypeDef UartBench_Init(void)
 void UartBench_Poll(void)
 {
     if (uart_error) {
-        InhibitMotion(UART_ERROR);
         HAL_NVIC_DisableIRQ(USART1_IRQn);
         rx_tail = rx_head;
         frame_used = 0;
-        HAL_UART_AbortReceive(&huart1);
+        HAL_UART_Abort(&huart1);
+        tx_head = tx_tail = 0;
+        tx_active = false;
+        InhibitMotion(UART_ERROR);
         uart_error = UartBench_Init() != HAL_OK;
         HAL_NVIC_EnableIRQ(USART1_IRQn);
+        return;
+    }
+    ServiceTx();
+    if (uart_error) {
         return;
     }
     if (active.seq != 0 && !HeartbeatFresh()) {
@@ -326,6 +372,14 @@ void UartBench_Poll(void)
         } else if (status != HAL_BUSY) {
             InhibitMotion(TIMER_ERROR);
         }
+    }
+    ServiceTx();
+}
+
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *uart)
+{
+    if (uart == &huart1) {
+        tx_complete = true;
     }
 }
 

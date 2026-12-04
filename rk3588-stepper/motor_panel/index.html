@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>V22 电机控制台</title>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div>
+        <h1>V22 电机控制台</h1>
+        <p class="port"><span id="port">/dev/ttyS6</span> <span aria-hidden="true">/</span> STM32 UART</p>
+      </div>
+      <div id="state" class="state" data-tone="wait" role="status">等待下位机</div>
+    </div>
+  </header>
+  <main>
+    <div class="layout">
+      <section class="card controls" aria-labelledby="setup-title">
+        <h2 id="setup-title">试转设置</h2>
+        <form id="motion">
+          <div class="settings">
+            <fieldset>
+              <legend>驱动轴</legend>
+              <div class="segments">
+                <label><input name="target" type="radio" value="right" checked><span>右侧</span></label>
+                <label><input name="target" type="radio" value="left"><span>左侧</span></label>
+                <label><input name="target" type="radio" value="both"><span>双轴</span></label>
+              </div>
+            </fieldset>
+            <div class="pulse-setting">
+              <label for="pulses">每轴总脉冲</label>
+              <input id="pulses" name="pulses" type="number" inputmode="numeric" min="1" max="25000" step="1" value="100" required aria-describedby="pulse-range">
+              <small id="pulse-range">1–25000</small>
+            </div>
+            <div class="speed-setting">
+              <label for="speed">电机轴速度</label>
+              <select id="speed" name="speed" aria-describedby="speed-note" disabled>
+                <option value="200">200 Hz · 7.5 rpm</option>
+                <option value="400">400 Hz · 15 rpm</option>
+                <option value="600">600 Hz · 22.5 rpm</option>
+                <option value="800">800 Hz · 30 rpm</option>
+                <option value="1000">1000 Hz · 37.5 rpm</option>
+              </select>
+              <small id="speed-note">等待 STM32 状态</small>
+            </div>
+          </div>
+          <div class="axes">
+            <fieldset class="axis" id="left-axis">
+              <legend><span class="axis-num">02</span> 左侧电机</legend>
+              <div class="segments">
+                <label><input type="radio" name="left" value="cw"><span>↻ 顺时针</span></label>
+                <label><input type="radio" name="left" value="ccw" checked><span>↺ 逆时针</span></label>
+              </div>
+            </fieldset>
+            <fieldset class="axis" id="right-axis">
+              <legend><span class="axis-num">01</span> 右侧电机</legend>
+              <div class="segments">
+                <label><input type="radio" name="right" value="cw" checked><span>↻ 顺时针</span></label>
+                <label><input type="radio" name="right" value="ccw"><span>↺ 逆时针</span></label>
+              </div>
+            </fieldset>
+          </div>
+          <div class="presets">
+            <button type="button" id="expand">展开方向</button>
+            <button type="button" id="retract">回拢方向</button>
+          </div>
+          <div class="run-row">
+            <output id="preview" for="pulses">右侧顺时针 · 100 脉冲/轴</output>
+            <button class="primary" type="submit" id="run" disabled>开始试转</button>
+          </div>
+        </form>
+      </section>
+      <aside class="card stop" aria-labelledby="stop-title">
+        <h2 id="stop-title">停止与故障</h2>
+        <button class="stop-button" type="button" id="stop">
+          <span class="stop-symbol" aria-hidden="true">■</span>
+          <span>软件急停</span>
+        </button>
+        <button class="clear-button" type="button" id="clear" disabled>清故障 / 解除锁存</button>
+        <p id="fault" class="fault" role="status">等待 STM32 状态</p>
+        <p class="note">单次脉冲上限由 STM32 固件决定，超出时自动分段。运行时请保持控制页打开，当前未接入原点与限位。</p>
+      </aside>
+    </div>
+    <section class="card activity" aria-labelledby="activity-title">
+      <h2 id="activity-title">运行记录</h2>
+      <p id="notice" class="notice" role="alert" hidden></p>
+      <ol id="events"><li class="empty">暂无记录</li></ol>
+    </section>
+  </main>
+</body>
+</html>
