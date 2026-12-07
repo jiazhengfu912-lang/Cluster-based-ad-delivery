@@ -6,6 +6,10 @@ const run = byId("run");
 const stop = byId("stop");
 const clear = byId("clear");
 const notice = byId("notice");
+const pushrodNotice = byId("pushrod-notice");
+const pushrodForm = byId("pushrod-form");
+const pushrodRows = new Map();
+const unsavedTargets = new Set();
 const speed = byId("speed");
 const speedNote = byId("speed-note");
 const segmentPulses = 1600;
@@ -16,6 +20,102 @@ let lastState = null;
 let sending = "";
 let latestRequest = 0;
 let displayedEvents = "";
+
+const pushrodLinks = {
+  checking: "等待检测", online: "通信正常", no_reply: "无应答",
+  unverified: "有应答 · 型号协议待确认", protocol_error: "协议异常",
+  port_error: "RS485 串口不可用",
+};
+const pushrodActions = {
+  idle: "", checking: "正在检查", accepted: "已接收", moving: "正在展开",
+  reached: "已到位", failed: "展开中止", stopping: "正在停止",
+  stopped: "已确认停止", stop_unconfirmed: "停止未确认",
+};
+
+function createPushrodRow(group) {
+  const row = byId("pushrod-group").content.firstElementChild.cloneNode(true);
+  row.dataset.group = group.key;
+  row.querySelector(".pushrod-name").textContent = group.label;
+  row.querySelector(".pushrod-box").textContent = group.box + " · RTU ID " + group.station;
+  const input = row.querySelector("input");
+  input.setAttribute("aria-label", group.label + "目标（mm）");
+  input.addEventListener("input", () => {
+    unsavedTargets.add(group.key);
+    renderPushrodControls(lastState?.pushrods);
+  });
+  const extend = row.querySelector(".pushrod-extend");
+  extend.textContent = group.label + "展开";
+  extend.addEventListener("click", () => void send("pushrods/extend", { group: group.key }));
+  byId("pushrod-groups").append(row);
+  const controls = {
+    input, extend,
+    link: row.querySelector(".pushrod-link"),
+    position: row.querySelector(".pushrod-position"),
+    limits: row.querySelector(".pushrod-limits"),
+    motion: row.querySelector(".pushrod-motion"),
+    alarm: row.querySelector(".pushrod-alarm"),
+    result: row.querySelector(".pushrod-result"),
+  };
+  pushrodRows.set(group.key, controls);
+  return controls;
+}
+
+function renderPushrodControls(panel) {
+  const waiting = sending.startsWith("pushrods/");
+  const active = Boolean(panel && panel.stage !== "idle");
+  const groups = panel?.groups || [];
+  const ready = (group) => !active && !waiting && group.can_extend
+    && group.target !== null && !unsavedTargets.has(group.key);
+  for (const [key, row] of pushrodRows) {
+    const group = groups.find((candidate) => candidate.key === key);
+    row.extend.disabled = !group || !ready(group);
+    row.input.disabled = active || sending === "pushrods/targets";
+  }
+  byId("pushrod-save").disabled = !panel || active || waiting || !unsavedTargets.size;
+  byId("pushrod-both").disabled = !["left", "right"].every((key) =>
+    groups.some((group) => group.key === key && ready(group)));
+  const pushrodStop = byId("pushrod-stop");
+  pushrodStop.dataset.active = active;
+  pushrodStop.disabled = !active || panel.stage === "stopping" || sending === "pushrods/stop";
+}
+
+function renderPushrods(panel) {
+  const mode = byId("pushrod-mode");
+  mode.dataset.mode = panel?.mode || "";
+  mode.textContent = panel
+    ? { observe: "实物只读", simulate: "模拟模式", live: "实物控制" }[panel.mode]
+    : "网页服务未连接";
+  byId("pushrod-info").textContent = panel
+    ? (panel.mode === "simulate" ? "模拟控制盒 · 目标与实物配置分别保存"
+      : panel.port + " · Modbus RTU · 9600 / 8N1")
+    : "";
+  byId("pushrod-message").textContent = panel
+    ? [panel.message, panel.error].filter(Boolean).join(" · ") : "";
+  for (const group of panel?.groups || []) {
+    const row = pushrodRows.get(group.key) || createPushrodRow(group);
+    const status = group.status;
+    row.link.dataset.link = group.link;
+    row.link.textContent = pushrodLinks[group.link];
+    row.link.title = group.error;
+    row.position.textContent = status ? status.position_mm + " mm" : "—";
+    row.limits.textContent = status
+      ? (status.upper_reached ? "上已到位" : "上未到位") + " / "
+        + (status.lower_reached ? "下已到位" : "下未到位") : "—";
+    const motions = { 0: "停止", 1: "上升", 2: "下降", 3: "回零", 16: "未回零" };
+    row.motion.textContent = status ? motions[status.motion] || "0x" + status.motion.toString(16) : "—";
+    row.alarm.textContent = status ? (status.alarm ? "0x" + status.alarm.toString(16) : "无") : "—";
+    row.result.textContent = pushrodActions[group.action] || group.error;
+    if (!unsavedTargets.has(group.key)) row.input.value = group.target ?? "";
+  }
+  if (!panel) {
+    for (const row of pushrodRows.values()) {
+      row.link.dataset.link = "no_reply";
+      row.link.textContent = "网页服务未连接";
+      for (const field of [row.position, row.limits, row.motion, row.alarm]) field.textContent = "—";
+    }
+  }
+  renderPushrodControls(panel);
+}
 
 function settings() {
   return {
@@ -57,6 +157,7 @@ function renderControls() {
     || state.state !== "READY" || state.fault !== "OK";
   clear.disabled = !idle || Boolean(sending) || (!locked && state.fault === "OK");
   stop.disabled = sending === "stop" || (state && state.stage === "stopping");
+  renderPushrodControls(state?.pushrods);
 }
 
 function renderEvents(events) {
@@ -132,6 +233,7 @@ function render(state) {
   status.dataset.tone = tone;
   const faultLabel = byId("fault");
   if (faultLabel.textContent !== fault) faultLabel.textContent = fault;
+  renderPushrods(state?.pushrods);
   renderControls();
 }
 
@@ -148,9 +250,10 @@ async function poll() {
 }
 
 async function send(action, body = {}) {
+  const alertBox = action.startsWith("pushrods/") ? pushrodNotice : notice;
   sending = action;
   renderControls();
-  notice.hidden = true;
+  alertBox.hidden = true;
   ++latestRequest;
   try {
     const reply = await fetch("/api/" + action, {
@@ -162,15 +265,17 @@ async function send(action, body = {}) {
     const result = await reply.json();
     if (!reply.ok) throw new Error(result.error);
     if (sending === action) {
+      if (action === "pushrods/targets") unsavedTargets.clear();
       ++latestRequest;
       render(result);
     }
   } catch (error) {
     if (sending === action) {
-      notice.textContent = error.name === "TimeoutError" || error instanceof TypeError
-        ? (action === "stop" ? "网页未收到急停请求应答，请现场确认。" : "请求结果未知，请查看状态和运行记录。")
+      alertBox.textContent = error.name === "TimeoutError" || error instanceof TypeError
+        ? (action === "stop" || action === "pushrods/stop"
+          ? "网页未收到停止请求应答，请现场确认。" : "请求结果未知，请查看状态和运行记录。")
         : error.message;
-      notice.hidden = false;
+      alertBox.hidden = false;
     }
   } finally {
     if (sending === action) {
@@ -195,6 +300,17 @@ byId("expand").addEventListener("click", () => preset("cw", "ccw"));
 byId("retract").addEventListener("click", () => preset("ccw", "cw"));
 stop.addEventListener("click", () => void send("stop"));
 clear.addEventListener("click", () => void send("clear"));
+pushrodForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (byId("pushrod-save").disabled || !pushrodForm.reportValidity()) return;
+  const targets = {};
+  for (const [key, row] of pushrodRows) {
+    targets[key] = row.input.value === "" ? null : row.input.valueAsNumber;
+  }
+  void send("pushrods/targets", { targets });
+});
+byId("pushrod-both").addEventListener("click", () => void send("pushrods/extend", { group: "both" }));
+byId("pushrod-stop").addEventListener("click", () => void send("pushrods/stop"));
 
 renderControls();
 async function refresh() {

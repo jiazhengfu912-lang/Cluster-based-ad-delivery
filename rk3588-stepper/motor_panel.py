@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import signal
 import termios
 import threading
 import time
@@ -16,6 +17,7 @@ from stepper_bench import (
     DEFAULT_HZ, LEGACY_OPEN_PULSES, MAX_HZ, MAX_OPEN_PULSES, SPEED_CONTROL, STOP_LATCH,
     code_name, open_pulse_limit, serial_port,
 )
+from pushrod_control import Conflict as PushrodConflict, PushrodPanel
 
 
 PAGE_TIMEOUT = 3.0
@@ -296,6 +298,11 @@ SITE = Path(__file__).with_name("motor_panel")
 
 
 class Handler(BaseHTTPRequestHandler):
+    def state(self, page=None):
+        state = self.server.panel.state(page)
+        state["pushrods"] = self.server.pushrods.state(page)
+        return state
+
     def allowed_host(self):
         host = self.headers.get("Host", "")
         return re.fullmatch(r"(?:localhost|127\.0\.0\.1)(?::\d{1,5})?", host) is not None
@@ -319,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(HTTPStatus.FORBIDDEN, {"error": "请访问本地控制台地址。"})
         if self.path == "/api/state":
             page = self.headers.get("X-V22-Page")
-            return self.json(HTTPStatus.OK, self.server.panel.state(page))
+            return self.json(HTTPStatus.OK, self.state(page))
         if self.path not in ASSETS:
             return self.json(HTTPStatus.NOT_FOUND, {"error": "页面不存在。"})
         name, mime = ASSETS[self.path]
@@ -330,7 +337,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed_host() or (origin is not None
                 and origin != "http://" + self.headers.get("Host", "")):
             return self.json(HTTPStatus.FORBIDDEN, {"error": "仅接受本地页面发出的命令。"})
-        routes = {"/api/move": "move", "/api/stop": "stop", "/api/clear": "clear"}
+        routes = {
+            "/api/move": "move", "/api/stop": "stop", "/api/clear": "clear",
+            "/api/pushrods/targets": "pushrod_targets",
+            "/api/pushrods/extend": "pushrod_extend",
+            "/api/pushrods/stop": "pushrod_stop",
+        }
         if self.path not in routes:
             return self.json(HTTPStatus.NOT_FOUND, {"error": "命令不存在。"})
         if self.headers.get_content_type() != "application/json":
@@ -343,13 +355,24 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError("请求应为 JSON 对象。")
             action = routes[self.path]
-            args = movement(body) if action == "move" else ()
-            self.server.panel.submit(action, args, self.headers.get("X-V22-Page"))
+            page = self.headers.get("X-V22-Page")
+            if action == "pushrod_targets":
+                self.server.pushrods.save_targets(body.get("targets"))
+                return self.json(HTTPStatus.OK, self.state())
+            if action == "pushrod_extend":
+                self.server.pushrods.submit(body.get("group"), page)
+            elif action == "pushrod_stop":
+                self.server.pushrods.stop()
+            else:
+                args = movement(body) if action == "move" else ()
+                self.server.panel.submit(action, args, page)
         except (ValueError, UnicodeError) as error:
             return self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-        except Conflict as error:
+        except (Conflict, PushrodConflict) as error:
             return self.json(HTTPStatus.CONFLICT, {"error": str(error)})
-        self.json(HTTPStatus.ACCEPTED, self.server.panel.state())
+        except OSError:
+            return self.json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "无法保存推杆目标。"})
+        self.json(HTTPStatus.ACCEPTED, self.state())
 
     def log_message(self, fmt, *args):
         if self.path not in ("/api/state", "/favicon.ico"):
@@ -357,22 +380,35 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class PanelServer(ThreadingHTTPServer):
-    def __init__(self, port, serial):
+    def __init__(self, port, serial, rs485="/dev/ttyS0", pushrod_mode="observe"):
         super().__init__(("127.0.0.1", port), Handler)
         self.panel = Panel(serial)
+        self.pushrods = PushrodPanel(rs485, pushrod_mode)
 
     def server_close(self):
+        if hasattr(self, "pushrods"):
+            self.pushrods.close()
         if hasattr(self, "panel"):
             self.panel.close()
         super().server_close()
+
+
+def interrupt(_signum, _frame):
+    raise KeyboardInterrupt
 
 
 def main():
     parser = argparse.ArgumentParser(description="V22 本地电机控制台")
     parser.add_argument("--port", type=int, default=8765, help="网页端口")
     parser.add_argument("--serial", default="/dev/ttyS6", help="UART 设备")
+    parser.add_argument("--rs485-port", default="/dev/ttyS0", help="推杆 RS485 设备")
+    parser.add_argument("--pushrod-mode", choices=("observe", "simulate", "live"),
+                        default="observe", help="推杆模式，默认实物只读")
     args = parser.parse_args()
-    with PanelServer(args.port, args.serial) as server:
+    if args.pushrod_mode != "simulate" and Path(args.rs485_port).resolve() == Path(args.serial).resolve():
+        parser.error("步进 UART 和推杆 RS485 必须是不同的设备。")
+    signal.signal(signal.SIGTERM, interrupt)
+    with PanelServer(args.port, args.serial, args.rs485_port, args.pushrod_mode) as server:
         print(f"V22 电机控制台 http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()

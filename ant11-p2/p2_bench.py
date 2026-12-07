@@ -31,6 +31,14 @@ class BenchError(Exception):
     pass
 
 
+class ModbusTimeout(BenchError):
+    pass
+
+
+class ModbusException(BenchError):
+    pass
+
+
 class Status(NamedTuple):
     upper_reached: int
     lower_reached: int
@@ -73,7 +81,7 @@ def read_exact(fd, length, deadline):
     while len(data) < length:
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-            raise BenchError("等待 Modbus 应答超时")
+            raise ModbusTimeout("等待 Modbus 应答超时")
         try:
             chunk = os.read(fd, length - len(data))
         except BlockingIOError:
@@ -84,8 +92,10 @@ def read_exact(fd, length, deadline):
     return bytes(data)
 
 
-def exchange(fd, function, address, value):
-    payload = struct.pack(">BBHH", STATION, function, address, value)
+def exchange(fd, function, address, value, *, station=STATION):
+    if type(station) is not int or not 1 <= station <= 247:
+        raise ValueError("Modbus 从站地址必须是 1～247 的整数")
+    payload = struct.pack(">BBHH", station, function, address, value)
     request = payload + crc_bytes(payload)
     # At 9600/8N1, 5 ms exceeds the 3.5-character RTU frame gap.
     time.sleep(0.005)
@@ -94,7 +104,7 @@ def exchange(fd, function, address, value):
         raise BenchError("Modbus 请求未完整写入")
     deadline = time.monotonic() + RESPONSE_TIMEOUT
     header = read_exact(fd, 3, deadline)
-    if header[0] != STATION:
+    if header[0] != station:
         raise BenchError(f"意外的站号 0x{header[0]:02X}")
     if header[1] == (function | 0x80):
         tail_length = 2
@@ -110,7 +120,7 @@ def exchange(fd, function, address, value):
     if reply[-2:] != crc_bytes(reply[:-2]):
         raise BenchError("Modbus 应答 CRC 错误")
     if reply[1] & 0x80:
-        raise BenchError(f"P2 返回 Modbus 异常码 0x{reply[2]:02X}")
+        raise ModbusException(f"P2 返回 Modbus 异常码 0x{reply[2]:02X}")
     if function in (0x03, 0x04):
         return struct.unpack(f">{value}H", reply[3:-2])
     if reply != request:
@@ -118,8 +128,8 @@ def exchange(fd, function, address, value):
     return None
 
 
-def read_status(fd):
-    return Status(*exchange(fd, 0x04, 0x0000, 5))
+def read_status(fd, *, station=STATION):
+    return Status(*exchange(fd, 0x04, 0x0000, 5, station=station))
 
 
 def check_alarm(status):

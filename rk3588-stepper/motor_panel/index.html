@@ -78,13 +78,48 @@
         <h2 id="stop-title">停止与故障</h2>
         <button class="stop-button" type="button" id="stop">
           <span class="stop-symbol" aria-hidden="true">■</span>
-          <span>软件急停</span>
+          <span>步进软件急停</span>
         </button>
         <button class="clear-button" type="button" id="clear" disabled>清故障 / 解除锁存</button>
         <p id="fault" class="fault" role="status">等待 STM32 状态</p>
         <p class="note">单次脉冲上限由 STM32 固件决定，超出时自动分段。运行时请保持控制页打开，当前未接入原点与限位。</p>
       </aside>
     </div>
+    <section class="card pushrods" aria-labelledby="pushrod-title">
+      <div class="pushrod-heading">
+        <h2 id="pushrod-title">电推杆</h2>
+        <span id="pushrod-mode" class="pushrod-badge">等待网页服务</span>
+      </div>
+      <p class="note" id="pushrod-info"></p>
+      <form id="pushrod-form">
+        <div class="pushrod-grid" id="pushrod-groups"></div>
+        <div class="pushrod-toolbar">
+          <button type="submit" id="pushrod-save" disabled>保存目标</button>
+          <button class="primary" type="button" id="pushrod-both" disabled>左右门同步展开</button>
+          <button class="pushrod-stop" type="button" id="pushrod-stop" disabled>停止推杆</button>
+        </div>
+      </form>
+      <p id="pushrod-message" role="status" class="pushrod-message"></p>
+      <p id="pushrod-notice" class="notice" role="alert" hidden></p>
+    </section>
+    <template id="pushrod-group">
+      <article class="pushrod-group">
+        <h3 class="pushrod-name"></h3>
+        <p class="pushrod-box"></p>
+        <p class="pushrod-link"></p>
+        <dl class="pushrod-status">
+          <dt>当前位置</dt><dd class="pushrod-position">—</dd>
+          <dt>上下限位</dt><dd class="pushrod-limits">—</dd>
+          <dt>运动状态</dt><dd class="pushrod-motion">—</dd>
+          <dt>告警</dt><dd class="pushrod-alarm">—</dd>
+        </dl>
+        <label class="pushrod-target">绝对目标（mm）
+          <input type="number" inputmode="numeric" min="0" max="65535" step="1">
+        </label>
+        <button type="button" class="pushrod-extend" disabled></button>
+        <p class="pushrod-result"></p>
+      </article>
+    </template>
     <section class="card activity" aria-labelledby="activity-title">
       <h2 id="activity-title">运行记录</h2>
       <p id="notice" class="notice" role="alert" hidden></p>
